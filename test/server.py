@@ -7,6 +7,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qs, urlsplit
 
 calls = defaultdict(list)
+pagination = defaultdict(list)
 writes = defaultdict(dict)
 expected = ["robin", "retry", "retry", "retry", "second", "page1", "page2", "campaign", "invalid"]
 
@@ -15,6 +16,9 @@ class Handler(BaseHTTPRequestHandler):
     def reply(self, status, obj):
         body = json.dumps(obj).encode()
         self.send_response(status)
+        # This HTTP/1.0 fixture serves one request per socket. An immediate retry
+        # must not reuse the connection while the server is closing it.
+        self.send_header("Connection", "close")
         self.send_header("Content-Type", "application/problem+json" if status >= 400 else "application/json")
         self.send_header("Content-Length", str(len(body)))
         if status == 429:
@@ -28,8 +32,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         url = urlsplit(self.path)
         if url.path.startswith("/check/"):
-            values = calls[url.path.split("/")[-1]]
-            self.reply(200 if values == expected else 400, values)
+            lang = url.path.split("/")[-1]
+            self.reply(200 if calls[lang] == expected else 400, calls[lang] + pagination[lang])
             return
         try:
             self.dispatch(url)
@@ -40,7 +44,7 @@ class Handler(BaseHTTPRequestHandler):
     do_POST = do_GET
 
     def dispatch(self, url):
-        match = re.match(r"platform-(\w+)/0\.1\.0 \(.+\)", self.headers.get("User-Agent", ""))
+        match = re.fullmatch(r"platform-(\w+)/\d+\.\d+\.\d+ \(.+\)", self.headers.get("User-Agent", ""))
         assert match, "SDK user agent"
         lang = match.group(1)
         assert self.headers["Authorization"] == "Bearer sk_test_example", "Authorization"
@@ -54,7 +58,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.success("campaigns.get", {"id": "cmp_42"})
             query = parse_qs(url.query)
             page = int(query["page"][0])
-            assert url.path == "/v1/contacts" and query["tag"] == ["trial & vip"] and query["limit"] == ["1"]
+            assert url.path == "/v1/contacts" and query["limit"] == ["1"]
+            if query["tag"] == ["multiple"]:
+                assert page in (1, 2, 3), "pagination never stopped"
+                pagination[lang].append(f"multiple{page}")
+                return self.success("contacts.list", [{"id": f"ct_{page}"}] if page <= 2 else [])
+            assert query["tag"] == ["trial & vip"]
             assert page in (1, 2), "pagination never stopped"
             calls[lang].append(f"page{page}")
             return self.success("contacts.list", [{"id": "ct_1"}] if page == 1 else [])
