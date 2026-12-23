@@ -14,6 +14,7 @@ public sealed class ContactInput
     [JsonPropertyName("tags")] public string[]? Tags { get; set; }
     [JsonPropertyName("signup_source")] public string? SignupSource { get; set; }
     [JsonPropertyName("email_consent_status")] public string? EmailConsentStatus { get; set; }
+    [JsonPropertyName("properties")] public IDictionary<string, object?>? Properties { get; set; }
     [JsonIgnore] public string? IdempotencyKey { get; set; }
 }
 

@@ -9,7 +9,7 @@ from urllib.parse import parse_qs, urlsplit
 calls = defaultdict(list)
 pagination = defaultdict(list)
 writes = defaultdict(dict)
-expected = ["robin", "retry", "retry", "retry", "second", "page1", "page2", "campaign", "invalid"]
+expected = ["robin", "retry", "retry", "retry", "second", "page1", "page2", "campaign", "invalid", "legacy"]
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -72,20 +72,30 @@ class Handler(BaseHTTPRequestHandler):
         raw = self.rfile.read(int(self.headers["Content-Length"]))
         row = json.loads(raw)
         name = row["email"].split("@")[0]
-        assert name in {"robin", "retry", "second", "invalid"}
+        assert name in {"robin", "retry", "second", "invalid", "legacy"}
         assert "email_consent_status" not in row, "unexpected opt-in"
         assert "idempotency_key" not in row, "key belongs in header"
         if name == "robin":
             assert row["first_name"] == "Robin" and row["tags"] == ["trial"]
+            assert row.get("properties") == {"plan": "premium", "loyalty_points": 150, "is_vip": True,
+                                             "renewal_date": "2027-12-01"}, "custom field quickstart"
         if name == "retry":
             assert key == "job-1", "caller-provided key"
+            assert row.get("properties") == {"plan": None, "is_vip": False, "interests": ["art", "music"],
+                                             "profile": {"count": 0}}, "preserve nulls, arrays, objects and false"
+        if name == "second":
+            assert "properties" not in row, "omit unchanged properties"
         assert writes[lang].setdefault(key, raw) == raw, "key reused with a different body"
         calls[lang].append(name)
         if name == "retry" and calls[lang].count(name) <= 2:
             return self.reply(503 if calls[lang].count(name) == 1 else 429, {"code": "busy"})
         if name == "invalid":
             return self.reply(422, {"code": "validation_failed", "detail": "Invalid email"})
-        self.success("contacts.create", {"id": "ct_" + name, "email": row["email"], "sendable": False})
+        if name == "legacy":
+            assert row["properties"]["plan"] == "trial"
+            return self.success("contacts.create", {"id": "ct_legacy"})
+        saved = {k: v for k, v in row.get("properties", {}).items() if v is not None}
+        self.success("contacts.create", {"id": "ct_" + name, "email": row["email"], "sendable": False, "properties": saved})
 
 
 if __name__ == "__main__":

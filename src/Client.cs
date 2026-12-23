@@ -83,7 +83,7 @@ public sealed class Client
             using var request = new HttpRequestMessage(new HttpMethod(route.Method), new Uri(origin, path));
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
             request.Headers.Add("Api-Version", Routes.Version);
-            request.Headers.UserAgent.ParseAdd($"platform-dotnet/0.1.0 (.NET {Environment.Version})");
+            request.Headers.UserAgent.ParseAdd($"platform-dotnet/0.2.0 (.NET {Environment.Version})");
             request.Headers.Accept.ParseAdd("application/json, application/problem+json");
             if (body != null)
             {
@@ -105,6 +105,10 @@ public sealed class Client
                         || ok.ValueKind != JsonValueKind.True || !data.TryGetProperty("operation", out var op)
                         || op.ToString() != operation || !data.TryGetProperty("data", out var result))
                         throw new ApiException(status, "invalid_response", writeKey);
+                    if (operation == "contacts.create" && fields.ContainsKey("properties")
+                        && (result.ValueKind != JsonValueKind.Object || !result.TryGetProperty("properties", out var props)
+                            || props.ValueKind != JsonValueKind.Object))
+                        throw new ApiException(status, "missing_properties", writeKey, "Server did not return contact properties");
                     return result;
                 }
 
